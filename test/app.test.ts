@@ -63,6 +63,26 @@ test('CRUD persiste movimientos y actualiza la revisión', async () => {
   assert.equal(removed.body.revision, 3);
 });
 
+test('los últimos registros del mismo día aparecen arriba, incluso con IDs menores y gastos retroactivos', async () => {
+  const { client, store } = await setup();
+  const rows = [
+    { ...transaction, id: 'z-primero', date: '2026-11-03' },
+    { ...transaction, id: 'a-segundo', date: '2026-11-03' },
+    { ...transaction, id: '0-ultimo', date: '2026-11-03' },
+    { ...transaction, id: 'z-retroactivo', date: '2026-11-02' },
+    { ...transaction, id: 'fecha-mayor', date: '2026-11-04' },
+  ];
+  for (const [revision, row] of rows.entries()) await client.post('/api/transactions').set('If-Match', `"${revision}"`).send(row).expect(201);
+  const expected = ['fecha-mayor', '0-ultimo', 'a-segundo', 'z-primero', 'z-retroactivo'];
+  await client.get('/api/transactions').expect(200).expect(({ body }) => assert.deepEqual(body.transactions.map((t: { id: string }) => t.id), expected));
+  assert.deepEqual(store.data.transactions.map(t => t.id), rows.map(t => t.id));
+  await client.put('/api/transactions/z-primero').set('If-Match', '"5"').send({ ...rows[0], amount: 5000 }).expect(200);
+  await client.get('/api/transactions?month=2026-11&day=2026-11-03').expect(200).expect(({ body }) => assert.deepEqual(body.transactions.map((t: { id: string }) => t.id), ['0-ultimo', 'a-segundo', 'z-primero']));
+  await client.get('/api/transactions?day=2026-11-05').expect(200).expect(({ body }) => assert.equal(body.transactions.length, 0));
+  await client.get('/api/transactions?month=2026-10&day=2026-11-03').expect(200).expect(({ body }) => assert.equal(body.transactions.length, 0));
+  for (const day of ['2026-02-30', '2026-13-01', '2026-11', '', '2026-11-03&day=2026-11-04']) await client.get('/api/transactions?day=' + day).expect(400);
+});
+
 test('valida montos, fechas, categorías, identificadores y precondiciones', async () => {
   const { app, client } = await setup();
   for (const patch of [{ amount: -1 }, { amount: '5' }, { amount: 1.5 }, { date: '2026-02-30' }, { category: 'ingreso' }, { category: 'otro' }, { description: ' ' }, { id: 'id/invalid' }]) {

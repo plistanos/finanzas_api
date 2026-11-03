@@ -158,3 +158,9 @@ Antes de subir los cambios, copia el build del frontend a `public/` e incluye es
 Referencia: [Express en Vercel](https://vercel.com/docs/frameworks/backend/express).
 
 Si Vercel muestra `Cannot find module helmet`, comprueba que el despliegue incluya la importación estática de Helmet y la configuración `functions.index.js.includeFiles` de `vercel.json`. Los logs de arranque `API_STARTUP_FAILED` indican el tipo de error, código y nombres de variables inválidas, sin imprimir sus valores.
+
+## Orden y filtro diario de movimientos
+
+`GET /api/transactions` ordena por fecha descendente y, dentro del mismo día, muestra primero el último movimiento registrado. El orden de inserción se conserva en el documento de MongoDB: una edición no cambia la posición original y no se utilizan UUID como fechas.
+
+Se pueden combinar `month=YYYY-MM` y `day=YYYY-MM-DD`. Por ejemplo: `/api/transactions?month=2026-11&day=2026-11-03`. Un día sin registros devuelve una lista vacía. Las fechas imposibles o los parámetros diarios inválidos devuelven `400`. La respuesta completa `/api/data` mantiene el orden de inserción para conservarlo al exportar e importar respaldos.

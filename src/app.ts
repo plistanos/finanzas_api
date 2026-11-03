@@ -12,6 +12,7 @@ import { ApiError } from './errors.js';
 import { dataSchema, emptyData, transactionSchema, type FinanceState } from './schema.js';
 import type { FinanceStore } from './store.js';
 import { categorySchema, type CategoryStore } from './categories.js';
+import { isValidDay, sortTransactions } from './transactions.js';
 
 // La importación estática permite a Vercel incluir Helmet en la función.
 // Normalizamos el tipo publicado por Helmet sin cambiar su export en ejecución.
@@ -110,7 +111,9 @@ export function createApp({ config, auth, storesForUser, ping, publicDir = fileU
     const current = await financeStore(res).read();
     const month = req.query.month;
     if (month !== undefined && (typeof month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month))) throw new ApiError(400, 'INVALID_MONTH', 'El mes debe tener formato YYYY-MM.');
-    res.set('ETag', `"${current.revision}"`).json({ transactions: current.transactions.filter(t => !month || t.date.startsWith(month)).sort((a, b) => b.date.localeCompare(a.date)), revision: current.revision });
+    const day = req.query.day;
+    if (day !== undefined && !isValidDay(day)) throw new ApiError(400, 'INVALID_DAY', 'El día debe ser una fecha válida con formato YYYY-MM-DD.');
+    res.set('ETag', `"${current.revision}"`).json({ transactions: sortTransactions(current.transactions.filter(t => (!month || t.date.startsWith(month)) && (!day || t.date === day))), revision: current.revision });
   });
   app.post('/api/transactions', async (req, res) => {
     const transaction = transactionSchema.parse(req.body);
