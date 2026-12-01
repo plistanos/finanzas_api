@@ -221,3 +221,48 @@ test('sirve public y rutas SPA; conserva JSON en API y rechaza assets inexistent
     await rmdir(folder);
   }
 });
+
+const purchasePlan = [
+  { ...transaction, id: 'purchase-1', category: 'cuotas', amount: 33334, date: '2026-12-31', installment: { purchaseId: 'purchase', number: 1, count: 3 } },
+  { ...transaction, id: 'purchase-2', category: 'cuotas', amount: 33333, date: '2027-01-31', installment: { purchaseId: 'purchase', number: 2, count: 3 } },
+  { ...transaction, id: 'purchase-3', category: 'cuotas', amount: 33333, date: '2027-02-28', installment: { purchaseId: 'purchase', number: 3, count: 3 } },
+];
+
+test('guarda una compra completa, conserva gastos anteriores y permite editar/eliminar una cuota individual', async () => {
+  const { client } = await setup();
+  await client.post('/api/transactions').set('If-Match', '"0"').send(transaction).expect(201);
+  const saved = await client.put('/api/data').set('If-Match', '"1"').send({ version: 1, demo: false, transactions: [transaction, ...purchasePlan] }).expect(200);
+  assert.equal(saved.body.revision, 2);
+  assert.deepEqual(saved.body.transactions.slice(1), purchasePlan);
+  assert.equal(saved.body.transactions.slice(1).reduce((sum: number, t: { amount: number }) => sum + t.amount, 0), 100000);
+  await client.get('/api/transactions?month=2027-01').expect(200).expect(({ body }) => assert.equal(body.transactions[0].amount, 33333));
+  await client.put('/api/transactions/purchase-2').set('If-Match', '"2"').send({ ...purchasePlan[1], amount: 40000 }).expect(200).expect(({ body }) => {
+    assert.deepEqual(body.transactions[2].installment, purchasePlan[1].installment);
+    assert.equal(body.transactions[1].amount, 33334);
+    assert.equal(body.transactions[3].date, '2027-02-28');
+  });
+  await client.delete('/api/transactions/purchase-2').set('If-Match', '"3"').expect(200);
+  await client.get('/api/data').expect(200).expect(({ body }) => {
+    assert.equal(body.transactions.length, 3);
+    assert.deepEqual(body.transactions.filter((t: { installment?: unknown }) => t.installment).map((t: { installment: { number: number } }) => t.installment.number), [1, 3]);
+  });
+});
+
+test('rechaza una compra inválida o una revisión antigua sin guardar cuotas parciales', async () => {
+  const { client, store } = await setup();
+  await client.post('/api/transactions').set('If-Match', '"0"').send(transaction).expect(201);
+  const original = structuredClone(store.data);
+  const data = { version: 1, demo: false, transactions: [transaction, ...purchasePlan] };
+  await client.put('/api/data').set('If-Match', '"0"').send(data).expect(409);
+  const invalidPlans = [
+    [purchasePlan[0], { ...purchasePlan[1], date: '2027-02-30' }],
+    [purchasePlan[0], { ...purchasePlan[0], id: 'duplicada' }],
+    [purchasePlan[0], { ...purchasePlan[1], installment: { ...purchasePlan[1].installment, count: 4 } }],
+    [{ ...purchasePlan[0], type: 'income', category: 'ingreso' }],
+    [{ ...purchasePlan[0], installment: { ...purchasePlan[0].installment, number: 4 } }],
+  ];
+  for (const plan of invalidPlans) {
+    await client.put('/api/data').set('If-Match', '"1"').send({ version: 1, demo: false, transactions: [transaction, ...plan] }).expect(400);
+    assert.deepEqual(store.data, original);
+  }
+});
